@@ -412,6 +412,21 @@ func playable(name string) bool {
 	}
 }
 
+// viewableImage reports whether an image can be served inline for the
+// in-page viewer. Raster formats only: SVG is deliberately excluded because
+// it can carry script and would execute same-origin if rendered inline
+// (issue #42). Combined with X-Content-Type-Options: nosniff, the browser
+// only ever treats these bytes as the image type their extension names.
+// Mirrored in files.html VIEWABLE_IMG_EXTS.
+func viewableImage(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif":
+		return true
+	default:
+		return false
+	}
+}
+
 // escapeFilename produces a safe Content-Disposition filename token.
 // If the name contains only safe chars, returns a quoted string.
 // Otherwise returns RFC 6266 filename*=UTF-8” URL-encoded form.
@@ -452,8 +467,8 @@ func streamHandler(cfg cli.Config) http.HandlerFunc {
 // serveFileContent streams file bytes with Range/206 support via
 // http.ServeContent. The response always carries X-Content-Type-Options:
 // nosniff. Content-Disposition is forced to attachment unless attachment is
-// false AND the file is a browser-playable video type — only that case is
-// served inline, so a <video> element can play it. Non-playable extensions
+// false AND the file is a browser-playable video or a raster image — only
+// those are served inline, so <video> / <img> elements can render them. Non-playable extensions
 // on the inline/stream path are still forced to attachment to prevent
 // uploaded HTML/SVG from executing as same-origin script (issue #42).
 func serveFileContent(w http.ResponseWriter, r *http.Request, cfg cli.Config, requested string, attachment bool) {
@@ -491,7 +506,7 @@ func serveFileContent(w http.ResponseWriter, r *http.Request, cfg cli.Config, re
 	// nosniff is defense-in-depth so a sniffed type can't override the
 	// disposition (slice of #47).
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if attachment || !playable(name) {
+	if attachment || !(playable(name) || viewableImage(name)) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", escapeFilename(name)))
 	}
 	http.ServeContent(w, r, name, stat.ModTime(), f)

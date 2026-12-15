@@ -247,3 +247,44 @@ func TestPlayable(t *testing.T) {
 		}
 	}
 }
+
+// TestStream_RasterImageInline: raster images are served inline so the Files
+// page image viewer can render them; SVG stays forced to attachment (covered
+// by TestStream_NonPlayableHTML_ForcedAttachment).
+func TestStream_RasterImageInline(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(root+"/photo.JPG", []byte("\xff\xd8\xff not a real jpeg"), 0644)
+	cfg := cli.Config{RootDir: root, Token: "secret123"}
+	ts := httptest.NewServer(NewRouter(cfg))
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/stream/photo.JPG?token=secret123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status: got %d, want 200", resp.StatusCode)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); strings.HasPrefix(cd, "attachment") {
+		t.Errorf("Content-Disposition: got %q, want inline", cd)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("Content-Type: got %q, want image/jpeg", ct)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options: got %q, want nosniff", got)
+	}
+}
+
+func TestViewableImage(t *testing.T) {
+	cases := map[string]bool{
+		"a.png": true, "a.JPG": true, "a.jpeg": true, "a.gif": true, "a.webp": true,
+		"a.svg": false, "a.html": false, "a.mp4": false, "noext": false,
+	}
+	for name, want := range cases {
+		if got := viewableImage(name); got != want {
+			t.Errorf("viewableImage(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

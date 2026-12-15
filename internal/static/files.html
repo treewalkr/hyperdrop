@@ -269,6 +269,58 @@
       transition: opacity 0.2s ease;
     }
     .is-folder:hover { opacity: 0.75; }
+    /* Image names open the in-page viewer. */
+    .is-viewable { cursor: zoom-in; }
+    .is-viewable:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    /* ========================================
+       IMAGE VIEWER (lightbox)
+       ======================================== */
+    .viewer {
+      position: fixed; inset: 0; z-index: 10001;
+      display: flex; flex-direction: column;
+      background: rgba(5,7,18,0.92);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      animation: aurora-modal-in 0.2s ease;
+    }
+    .viewer-bar {
+      display: flex; align-items: center; gap: 0.75rem;
+      padding: calc(0.75rem + env(safe-area-inset-top, 0px)) 1rem 0.75rem;
+      color: var(--text);
+    }
+    .viewer-title {
+      flex: 1; min-width: 0; font-size: 0.9rem; font-weight: 500;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .viewer-count { color: var(--text-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+    .viewer-bar .act-btn { color: var(--text); }
+    .viewer-stage {
+      flex: 1; min-height: 0; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      padding: 0 3.5rem 1rem;
+    }
+    .viewer-stage img {
+      max-width: 100%; max-height: 100%; object-fit: contain;
+      border-radius: 6px; box-shadow: 0 12px 48px rgba(0,0,0,0.5);
+      user-select: none;
+    }
+    .viewer-msg { color: var(--text-muted); font-size: 0.9rem; }
+    .viewer-nav {
+      position: absolute; top: 50%; transform: translateY(-50%);
+      width: 2.75rem; height: 2.75rem; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(255,255,255,0.06); border: 1px solid var(--border);
+      color: var(--text); cursor: pointer; transition: background 0.2s ease;
+    }
+    .viewer-nav:hover { background: rgba(255,255,255,0.12); }
+    .viewer-nav:disabled { opacity: 0.3; cursor: default; }
+    .viewer-nav svg { width: 1.25rem; height: 1.25rem; }
+    .viewer-nav.prev { left: 0.5rem; }
+    .viewer-nav.next { right: 0.5rem; }
+    @media (max-width: 600px) {
+      .viewer-stage { padding: 0 0.5rem 1rem; }
+      .viewer-nav { top: auto; bottom: 1.5rem; transform: none; }
+    }
 
     /* Sort pills — glass background, active gradient */
     .sort-pills {
@@ -1037,7 +1089,7 @@
   </style>
 </head>
 <body x-data="filesPage()" x-init="init()"
-      @keydown.escape.window="confirmCancel()">
+      @keydown.escape.window="viewerOpen && viewerFile ? closeViewer() : confirmCancel()">
 
   <!-- AURORA BACKGROUND -->
   <div class="aurora-bg" aria-hidden="true">
@@ -1153,9 +1205,9 @@
               <div class="col-name">
                 <span class="badge" :class="badgeClass(f)" x-text="badgeText(f)"></span>
                 <span class="fname" data-testid="file-name"
-                      :class="{ 'is-folder': f.is_dir }"
-                      :title="f.is_dir ? 'Open ' + f.name : f.name"
-                      @click="f.is_dir && navigateInto(f.name)"
+                      :class="{ 'is-folder': f.is_dir, 'is-viewable': isViewable(f) }"
+                      :title="f.is_dir ? 'Open ' + f.name : (isViewable(f) ? 'View ' + f.name : f.name)"
+                      @click="f.is_dir ? navigateInto(f.name) : (isViewable(f) && openViewer(f))"
                       x-text="f.name"></span>
               </div>
             </td>
@@ -1163,6 +1215,9 @@
             <td class="date" x-text="relativeTime(f.date)"></td>
             <td class="from"><span class="from-dot"></span>this device</td>
             <td class="row-actions">
+              <button class="act-btn" data-testid="view" x-show="isViewable(f)" @click="openViewer(f)" :aria-label="'View ' + f.name" title="View">
+                <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
               <a class="act-btn" data-testid="play" target="_player" rel="noopener"
                  x-show="!f.is_dir && isPlayable(f)"
                  :href="'/player?file=' + encPath(f.name) + (qs ? '&' + qs.slice(1) : '')"
@@ -1207,6 +1262,9 @@
             </span>
           </div>
           <div class="card-actions">
+            <button data-testid="view" x-show="isViewable(f)" @click="openViewer(f)" :aria-label="'View ' + f.name" title="View">
+              <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
             <a data-testid="play" target="_player" rel="noopener"
                x-show="!f.is_dir && isPlayable(f)"
                :href="'/player?file=' + encPath(f.name) + (qs ? '&' + qs.slice(1) : '')"
@@ -1227,9 +1285,9 @@
           </div>
           <div class="card-body">
             <div class="fname"
-                 :class="{ 'is-folder': f.is_dir }"
-                 :title="f.is_dir ? 'Open ' + f.name : f.name"
-                 @click="f.is_dir && navigateInto(f.name)"
+                 :class="{ 'is-folder': f.is_dir, 'is-viewable': isViewable(f) }"
+                 :title="f.is_dir ? 'Open ' + f.name : (isViewable(f) ? 'View ' + f.name : f.name)"
+                 @click="f.is_dir ? navigateInto(f.name) : (isViewable(f) && openViewer(f))"
                  x-text="f.name"></div>
             <div class="meta">
               <span x-text="f.is_dir ? 'folder' : formatSize(f.size)"></span>
@@ -1261,15 +1319,18 @@
                 <div class="chip-icon" :class="badgeClass(f)" x-text="badgeText(f)"></div>
                 <div class="chip-info">
                   <div class="chip-name"
-                       :class="{ 'is-folder': f.is_dir }"
-                       :title="f.is_dir ? 'Open ' + f.name : f.name"
-                       @click="f.is_dir && navigateInto(f.name)"
+                       :class="{ 'is-folder': f.is_dir, 'is-viewable': isViewable(f) }"
+                       :title="f.is_dir ? 'Open ' + f.name : (isViewable(f) ? 'View ' + f.name : f.name)"
+                       @click="f.is_dir ? navigateInto(f.name) : (isViewable(f) && openViewer(f))"
                        x-text="f.name"></div>
                   <div class="chip-meta" x-text="f.is_dir ? 'folder' : formatSize(f.size)"></div>
                 </div>
               </div>
             </div>
             <div class="feed-actions">
+              <button class="act-btn" data-testid="view" x-show="isViewable(f)" @click="openViewer(f)" :aria-label="'View ' + f.name" title="View">
+                <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
               <a class="act-btn" data-testid="play" target="_player" rel="noopener"
                  x-show="!f.is_dir && isPlayable(f)"
                  :href="'/player?file=' + encPath(f.name) + (qs ? '&' + qs.slice(1) : '')"
@@ -1293,6 +1354,38 @@
       </div>
     </template>
   </div>
+
+  <!-- IMAGE VIEWER -->
+  <template x-if="viewerOpen && viewerFile">
+    <div class="viewer" role="dialog" aria-modal="true" :aria-label="'Viewing ' + viewerFile.name"
+         data-testid="image-viewer" @click.self="closeViewer()">
+      <div class="viewer-bar">
+        <span class="viewer-title" x-text="viewerFile.name" data-testid="viewer-title"></span>
+        <span class="viewer-count" x-show="viewerImages.length > 1"
+              x-text="(viewerIndex + 1) + ' / ' + viewerImages.length"></span>
+        <a class="act-btn" :href="'/api/files/' + encPath(viewerFile.name) + qs" download
+           :aria-label="'Download ' + viewerFile.name" title="Download">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+        </a>
+        <button class="act-btn" @click="closeViewer()" aria-label="Close viewer" title="Close (Esc)" data-testid="viewer-close">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="viewer-stage" @click.self="closeViewer()">
+        <img :src="'/api/stream/' + encPath(viewerFile.name) + qs" :alt="viewerFile.name"
+             x-show="!viewerError" @error="viewerError = true" data-testid="viewer-img">
+        <p class="viewer-msg" x-show="viewerError">This image can't be displayed in the browser. Download it to open.</p>
+        <button class="viewer-nav prev" x-show="viewerImages.length > 1" :disabled="viewerIndex <= 0"
+                @click="viewerStep(-1)" aria-label="Previous image">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button class="viewer-nav next" x-show="viewerImages.length > 1" :disabled="viewerIndex >= viewerImages.length - 1"
+                @click="viewerStep(1)" aria-label="Next image">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+    </div>
+  </template>
 
   <!-- CONFIRM MODAL -->
   <div class="modal-overlay" :class="{ open: confirmOpen }" role="dialog" aria-modal="true" @click.self="confirmCancel()">
@@ -1371,6 +1464,9 @@
       ];
       // Natively <video>-decodable containers — mirrors server.playable().
       const PLAYABLE_EXTS = ['.mp4', '.m4v', '.webm', '.ogv', '.mov'];
+      // Raster images the server streams inline. Mirrors server.viewableImage()
+      // (SVG excluded: it can carry script).
+      const VIEWABLE_IMG_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.avif'];
 
       return {
         files: [],
@@ -1400,6 +1496,9 @@
         // currently open in the modal; the centralized /shares page is the
         // source of truth for everything, this is the per-file view.
         shareOpen: false,
+        viewerOpen: false,
+        viewerName: '',
+        viewerError: false,
         shareFile: null,
         shareTTL: '24h',
         shareTTLs: [
@@ -1430,6 +1529,11 @@
           const onKey = (e) => {
             const tag = document.activeElement && document.activeElement.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+            if (this.viewerOpen && this.viewerFile) {
+              if (e.key === 'ArrowLeft') { e.preventDefault(); this.viewerStep(-1); }
+              if (e.key === 'ArrowRight') { e.preventDefault(); this.viewerStep(1); }
+              return;
+            }
             if (e.key === 'ArrowLeft') { e.preventDefault(); this.prevVariant(); }
             if (e.key === 'ArrowRight') { e.preventDefault(); this.nextVariant(); }
           };
@@ -1613,6 +1717,42 @@
         // Natively <video>-decodable containers only — mirrors server.playable().
         // Non-playable vid files (mkv/avi/flv/wmv) keep the Download button but
         // get no Play action.
+        isViewable(f) {
+          if (!f || f.is_dir) return false;
+          const i = f.name.lastIndexOf('.');
+          if (i < 0) return false;
+          return VIEWABLE_IMG_EXTS.includes(f.name.slice(i).toLowerCase());
+        },
+
+        // ---- image viewer ----
+        // Navigates among the viewable images of the current filtered list,
+        // so prev/next follows the same order the user sees.
+        get viewerImages() {
+          return this.filtered.filter(f => this.isViewable(f));
+        },
+        get viewerIndex() {
+          return this.viewerImages.findIndex(f => f.name === this.viewerName);
+        },
+        get viewerFile() {
+          return this.viewerImages[this.viewerIndex] || null;
+        },
+        openViewer(f) {
+          this.viewerName = f.name;
+          this.viewerError = false;
+          this.viewerOpen = true;
+        },
+        closeViewer() {
+          this.viewerOpen = false;
+          this.viewerName = '';
+        },
+        viewerStep(d) {
+          const imgs = this.viewerImages;
+          const next = imgs[this.viewerIndex + d];
+          if (!next) return;
+          this.viewerName = next.name;
+          this.viewerError = false;
+        },
+
         isPlayable(f) {
           if (f.is_dir || (f.category || 'file') !== 'vid') return false;
           const i = f.name.lastIndexOf('.');
