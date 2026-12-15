@@ -275,51 +275,80 @@
 
     /* ========================================
        IMAGE VIEWER (lightbox)
+       Touch-first: swipe to page, pinch / double-tap to zoom, drag down to
+       close, tap to toggle chrome. touch-action:none hands every gesture to
+       our pointer handlers so Safari doesn't page-zoom or scroll behind.
        ======================================== */
     .viewer {
       position: fixed; inset: 0; z-index: 10001;
-      display: flex; flex-direction: column;
-      background: rgba(5,7,18,0.92);
-      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      background: rgba(5,7,18,var(--vbg, 0.94));
+      touch-action: none; overscroll-behavior: contain;
+      -webkit-user-select: none; user-select: none;
       animation: aurora-modal-in 0.2s ease;
     }
     .viewer-bar {
+      position: absolute; top: 0; left: 0; right: 0; z-index: 2;
       display: flex; align-items: center; gap: 0.75rem;
-      padding: calc(0.75rem + env(safe-area-inset-top, 0px)) 1rem 0.75rem;
+      padding: calc(0.6rem + env(safe-area-inset-top, 0px)) 1rem 1.25rem;
+      background: linear-gradient(rgba(5,7,18,0.85), rgba(5,7,18,0));
       color: var(--text);
+      transition: opacity 0.2s ease;
     }
     .viewer-title {
       flex: 1; min-width: 0; font-size: 0.9rem; font-weight: 500;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .viewer-count { color: var(--text-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-    .viewer-bar .act-btn { color: var(--text); }
-    .viewer-stage {
-      flex: 1; min-height: 0; position: relative;
+    .viewer-bar .act-btn { color: var(--text); min-width: 2.5rem; min-height: 2.5rem; }
+    .viewer-stage { position: absolute; inset: 0; overflow: hidden; }
+    .viewer-track {
+      display: flex; width: 100%; height: 100%;
+      will-change: transform;
+    }
+    .viewer-track.animating,
+    .viewer-slide img.animating { transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
+    .viewer-slide {
+      flex: 0 0 100%; height: 100%; box-sizing: border-box;
       display: flex; align-items: center; justify-content: center;
-      padding: 0 3.5rem 1rem;
+      padding: 0 6px;
+      position: relative;
     }
-    .viewer-stage img {
+    .viewer-slide img {
       max-width: 100%; max-height: 100%; object-fit: contain;
-      border-radius: 6px; box-shadow: 0 12px 48px rgba(0,0,0,0.5);
-      user-select: none;
+      -webkit-user-drag: none; -webkit-touch-callout: none;
+      transform-origin: center center;
+      will-change: transform;
     }
-    .viewer-msg { color: var(--text-muted); font-size: 0.9rem; }
+    .viewer-msg {
+      display: none; color: var(--text-muted); font-size: 0.9rem;
+      text-align: center; padding: 0 1.5rem;
+    }
+    .viewer-slide.broken img { display: none; }
+    .viewer-slide.broken .viewer-msg { display: block; }
     .viewer-nav {
-      position: absolute; top: 50%; transform: translateY(-50%);
+      position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
       width: 2.75rem; height: 2.75rem; border-radius: 50%;
       display: flex; align-items: center; justify-content: center;
       background: rgba(255,255,255,0.06); border: 1px solid var(--border);
-      color: var(--text); cursor: pointer; transition: background 0.2s ease;
+      color: var(--text); cursor: pointer;
+      transition: background 0.2s ease, opacity 0.2s ease;
     }
     .viewer-nav:hover { background: rgba(255,255,255,0.12); }
     .viewer-nav:disabled { opacity: 0.3; cursor: default; }
     .viewer-nav svg { width: 1.25rem; height: 1.25rem; }
-    .viewer-nav.prev { left: 0.5rem; }
-    .viewer-nav.next { right: 0.5rem; }
-    @media (max-width: 600px) {
-      .viewer-stage { padding: 0 0.5rem 1rem; }
-      .viewer-nav { top: auto; bottom: 1.5rem; transform: none; }
+    .viewer-nav.prev { left: 0.75rem; }
+    .viewer-nav.next { right: 0.75rem; }
+    .viewer.chrome-hidden .viewer-bar,
+    .viewer.chrome-hidden .viewer-nav { opacity: 0; pointer-events: none; }
+    /* Mouse/trackpad screens: leave room for the bar and side arrows. */
+    @media (hover: hover) and (pointer: fine) {
+      .viewer-slide { padding: 3.75rem 4.5rem 1.25rem; }
+      .viewer-stage { cursor: zoom-in; }
+      .viewer.zoomed .viewer-stage { cursor: grab; }
+    }
+    /* Touch screens: swipe replaces the arrows. */
+    @media (hover: none), (pointer: coarse) {
+      .viewer-nav { display: none; }
     }
 
     /* Sort pills — glass background, active gradient */
@@ -1358,7 +1387,9 @@
   <!-- IMAGE VIEWER -->
   <template x-if="viewerOpen && viewerFile">
     <div class="viewer" role="dialog" aria-modal="true" :aria-label="'Viewing ' + viewerFile.name"
-         data-testid="image-viewer" @click.self="closeViewer()">
+         data-testid="image-viewer"
+         :class="{ 'chrome-hidden': !viewerChrome, zoomed: vScale > 1.01 }"
+         :style="'--vbg:' + viewerBg">
       <div class="viewer-bar">
         <span class="viewer-title" x-text="viewerFile.name" data-testid="viewer-title"></span>
         <span class="viewer-count" x-show="viewerImages.length > 1"
@@ -1371,10 +1402,26 @@
           <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
         </button>
       </div>
-      <div class="viewer-stage" @click.self="closeViewer()">
-        <img :src="'/api/stream/' + encPath(viewerFile.name) + qs" :alt="viewerFile.name"
-             x-show="!viewerError" @error="viewerError = true" data-testid="viewer-img">
-        <p class="viewer-msg" x-show="viewerError">This image can't be displayed in the browser. Download it to open.</p>
+      <div class="viewer-stage" x-ref="vstage" data-testid="viewer-stage"
+           @pointerdown="vDown($event)" @pointermove="vMove($event)"
+           @pointerup="vUp($event)" @pointercancel="vUp($event)"
+           @wheel.prevent="vWheel($event)">
+        <!-- prev / current / next; keyed by name so loaded <img>s are reused when paging -->
+        <div class="viewer-track" :class="{ animating: vAnim }"
+             :style="'transform: translate3d(calc(-100% + ' + vDx + 'px), ' + vDy + 'px, 0)'">
+          <template x-for="(s, i) in viewerSlides" :key="s ? s.name : 'empty-' + i">
+            <div class="viewer-slide" :class="{ cur: i === 1 }">
+              <template x-if="s">
+                <img :src="'/api/stream/' + encPath(s.name) + qs" :alt="s.name" draggable="false"
+                     :data-testid="i === 1 ? 'viewer-img' : null"
+                     :class="{ animating: vAnim && i === 1 }"
+                     :style="i === 1 ? 'transform: translate3d(' + vPx + 'px, ' + vPy + 'px, 0) scale(' + vScale + ')' : ''"
+                     @error="$el.parentElement.classList.add('broken')">
+              </template>
+              <p class="viewer-msg">This image can't be displayed in the browser. Download it to open.</p>
+            </div>
+          </template>
+        </div>
         <button class="viewer-nav prev" x-show="viewerImages.length > 1" :disabled="viewerIndex <= 0"
                 @click="viewerStep(-1)" aria-label="Previous image">
           <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
@@ -1467,6 +1514,11 @@
       // Raster images the server streams inline. Mirrors server.viewableImage()
       // (SVG excluded: it can carry script).
       const VIEWABLE_IMG_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.avif'];
+      // Viewer gesture scratch. Kept out of Alpine data: it changes on every
+      // pointermove and nothing renders from it directly.
+      const g = { pointers: new Map(), mode: null, moved: false, start: null,
+                  pan0: null, pinch0: null, lastTap: null, tapTimer: null, animTimer: null };
+      const MAX_ZOOM = 5, DOUBLE_TAP_ZOOM = 2.5, SETTLE_MS = 260;
 
       return {
         files: [],
@@ -1498,7 +1550,10 @@
         shareOpen: false,
         viewerOpen: false,
         viewerName: '',
-        viewerError: false,
+        viewerChrome: true,
+        // Gesture state: track offset (vDx/vDy), zoom (vScale) and pan (vPx/vPy)
+        // of the current image; vAnim enables the settle/page transition.
+        vDx: 0, vDy: 0, vScale: 1, vPx: 0, vPy: 0, vAnim: false,
         shareFile: null,
         shareTTL: '24h',
         shareTTLs: [
@@ -1736,21 +1791,215 @@
         get viewerFile() {
           return this.viewerImages[this.viewerIndex] || null;
         },
+        get viewerSlides() {
+          const imgs = this.viewerImages, k = this.viewerIndex;
+          return [imgs[k - 1] || null, imgs[k] || null, imgs[k + 1] || null];
+        },
+        // Background fades while dragging down to dismiss.
+        get viewerBg() {
+          return (0.94 * (1 - Math.min(Math.max(this.vDy, 0) / 400, 0.75))).toFixed(3);
+        },
         openViewer(f) {
           this.viewerName = f.name;
-          this.viewerError = false;
+          this.viewerChrome = true;
+          this.vResetView();
           this.viewerOpen = true;
+          document.documentElement.style.overflow = 'hidden';
         },
         closeViewer() {
           this.viewerOpen = false;
           this.viewerName = '';
+          this.vResetView();
+          g.pointers.clear();
+          clearTimeout(g.tapTimer); clearTimeout(g.animTimer);
+          document.documentElement.style.overflow = '';
         },
         viewerStep(d) {
-          const imgs = this.viewerImages;
-          const next = imgs[this.viewerIndex + d];
-          if (!next) return;
-          this.viewerName = next.name;
-          this.viewerError = false;
+          if (this.vAnim || !this.viewerSlides[1 + d]) return;
+          this.vPage(d);
+        },
+        vResetView() {
+          this.vDx = 0; this.vDy = 0; this.vScale = 1; this.vPx = 0; this.vPy = 0;
+          this.vAnim = false;
+        },
+        // Animate to target values, then drop the transition.
+        vSettle(vals, then) {
+          this.vAnim = true;
+          Object.assign(this, vals);
+          clearTimeout(g.animTimer);
+          g.animTimer = setTimeout(() => { this.vAnim = false; then && then(); }, SETTLE_MS);
+        },
+        // Slide the track one page (d=+1 next, -1 prev), then swap the current
+        // image with no transition; keyed slides keep the loaded <img>s.
+        vPage(d) {
+          const next = this.viewerSlides[1 + d];
+          const w = this.$refs.vstage ? this.$refs.vstage.clientWidth : window.innerWidth;
+          this.vSettle({ vDx: -d * w, vScale: 1, vPx: 0, vPy: 0 }, () => {
+            this.viewerName = next.name;
+            this.vDx = 0;
+          });
+        },
+        vStagePoint(e) {
+          const r = this.$refs.vstage.getBoundingClientRect();
+          return { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 };
+        },
+        // Keep a zoomed image covering the stage: no dragging it off-screen.
+        vClampPan(scale, px, py) {
+          const stage = this.$refs.vstage;
+          const img = stage && stage.querySelector('.viewer-slide.cur img');
+          if (!img) return { vPx: 0, vPy: 0 };
+          const mx = Math.max(0, (img.offsetWidth * scale - stage.clientWidth) / 2);
+          const my = Math.max(0, (img.offsetHeight * scale - stage.clientHeight) / 2);
+          return { vPx: Math.min(mx, Math.max(-mx, px)), vPy: Math.min(my, Math.max(-my, py)) };
+        },
+        vZoomAt(pt, scale) {
+          // Keep the content under `pt` fixed: p' = pt - s' * (pt - p) / s
+          const c = { x: (pt.x - this.vPx) / this.vScale, y: (pt.y - this.vPy) / this.vScale };
+          return this.vClampPan(scale, pt.x - scale * c.x, pt.y - scale * c.y);
+        },
+
+        vDown(e) {
+          if (e.target.closest('button, a')) return;
+          if (this.vAnim) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (g.pointers.size === 2) {
+            const [a, b] = [...g.pointers.values()];
+            const r = this.$refs.vstage.getBoundingClientRect();
+            g.mode = 'pinch'; g.moved = true;
+            g.pinch0 = {
+              dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+              mid: { x: (a.x + b.x) / 2 - r.left - r.width / 2, y: (a.y + b.y) / 2 - r.top - r.height / 2 },
+              scale: this.vScale, px: this.vPx, py: this.vPy,
+            };
+            this.vDx = 0; this.vDy = 0;
+          } else if (g.pointers.size === 1) {
+            g.mode = null; g.moved = false;
+            g.start = { x: e.clientX, y: e.clientY, t: performance.now() };
+            g.pan0 = { x: this.vPx, y: this.vPy };
+          }
+        },
+
+        vMove(e) {
+          if (!g.pointers.has(e.pointerId)) return;
+          g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+          if (g.mode === 'pinch' && g.pointers.size >= 2) {
+            const [a, b] = [...g.pointers.values()];
+            const r = this.$refs.vstage.getBoundingClientRect();
+            const p0 = g.pinch0;
+            const dist = Math.hypot(a.x - b.x, a.y - b.y);
+            // Allow a little under-zoom while pinching; it springs back on release.
+            const scale = Math.min(MAX_ZOOM, Math.max(0.6, p0.scale * dist / p0.dist));
+            const mid = { x: (a.x + b.x) / 2 - r.left - r.width / 2, y: (a.y + b.y) / 2 - r.top - r.height / 2 };
+            const c = { x: (p0.mid.x - p0.px) / p0.scale, y: (p0.mid.y - p0.py) / p0.scale };
+            this.vScale = scale;
+            this.vPx = mid.x - scale * c.x;
+            this.vPy = mid.y - scale * c.y;
+            return;
+          }
+          if (g.pointers.size !== 1 || !g.start) return;
+
+          const dx = e.clientX - g.start.x, dy = e.clientY - g.start.y;
+          if (!g.moved) {
+            if (Math.hypot(dx, dy) < 8) return;
+            g.moved = true;
+            if (this.vScale > 1.01) g.mode = 'pan';
+            else if (Math.abs(dx) > Math.abs(dy)) g.mode = 'swipe';
+            else if (dy > 0 && e.pointerType !== 'mouse') g.mode = 'dismiss';
+            else g.mode = 'none';
+          }
+          if (g.mode === 'pan') {
+            // Rubber-band past the edges.
+            const want = { x: g.pan0.x + dx, y: g.pan0.y + dy };
+            const c = this.vClampPan(this.vScale, want.x, want.y);
+            this.vPx = c.vPx + (want.x - c.vPx) * 0.3;
+            this.vPy = c.vPy + (want.y - c.vPy) * 0.3;
+          } else if (g.mode === 'swipe') {
+            const hasNeighbor = !!this.viewerSlides[dx < 0 ? 2 : 0];
+            this.vDx = hasNeighbor ? dx : dx * 0.25;
+          } else if (g.mode === 'dismiss') {
+            this.vDy = Math.max(0, dy);
+          }
+        },
+
+        vUp(e) {
+          if (!g.pointers.has(e.pointerId)) return;
+          g.pointers.delete(e.pointerId);
+
+          if (g.mode === 'pinch') {
+            if (g.pointers.size === 1) {
+              // One finger still down: continue as a pan from here.
+              const p = [...g.pointers.values()][0];
+              g.mode = this.vScale > 1.01 ? 'pan' : 'none';
+              g.start = { x: p.x, y: p.y, t: performance.now() };
+              g.pan0 = { x: this.vPx, y: this.vPy };
+              return;
+            }
+            if (g.pointers.size === 0) this.vSettleZoom();
+            return;
+          }
+          if (g.pointers.size !== 0 || !g.start) return;
+
+          const dx = e.clientX - g.start.x, dy = e.clientY - g.start.y;
+          const dt = Math.max(1, performance.now() - g.start.t);
+          const mode = g.mode;
+          g.mode = null;
+
+          if (!g.moved) return this.vTap(e);
+
+          if (mode === 'swipe') {
+            const w = this.$refs.vstage.clientWidth;
+            const d = dx < 0 ? 1 : -1;
+            const flick = Math.abs(dx) / dt > 0.45;
+            if (this.viewerSlides[1 + d] && (Math.abs(dx) > w * 0.22 || flick)) this.vPage(d);
+            else this.vSettle({ vDx: 0 });
+          } else if (mode === 'dismiss') {
+            if (dy > 110 || (dy > 30 && dy / dt > 0.5)) this.closeViewer();
+            else this.vSettle({ vDy: 0 });
+          } else {
+            // pan, or the leftover finger after a pinch: spring zoom/pan back in range.
+            this.vSettleZoom();
+          }
+        },
+
+        vSettleZoom() {
+          if (this.vScale <= 1.01) this.vSettle({ vScale: 1, vPx: 0, vPy: 0 });
+          else this.vSettle(this.vClampPan(this.vScale, this.vPx, this.vPy));
+        },
+
+        // Single tap toggles chrome (touch) or closes on the backdrop (mouse);
+        // double tap / double click zooms in at the point, or back out.
+        vTap(e) {
+          const now = performance.now(), pt = this.vStagePoint(e);
+          const last = g.lastTap;
+          if (last && now - last.t < 300 && Math.hypot(pt.x - last.x, pt.y - last.y) < 30) {
+            g.lastTap = null;
+            clearTimeout(g.tapTimer);
+            if (this.vScale > 1.01) this.vSettle({ vScale: 1, vPx: 0, vPy: 0 });
+            else this.vSettle({ vScale: DOUBLE_TAP_ZOOM, ...this.vZoomAt(pt, DOUBLE_TAP_ZOOM) });
+            return;
+          }
+          g.lastTap = { t: now, x: pt.x, y: pt.y };
+          const onImage = e.target.tagName === 'IMG';
+          const mouse = e.pointerType === 'mouse';
+          clearTimeout(g.tapTimer);
+          g.tapTimer = setTimeout(() => {
+            if (mouse) { if (!onImage && this.vScale <= 1.01) this.closeViewer(); }
+            else this.viewerChrome = !this.viewerChrome;
+          }, 300);
+        },
+
+        // Trackpad pinch (ctrl+wheel) and plain wheel zoom on desktop.
+        vWheel(e) {
+          if (this.vAnim) return;
+          const pt = this.vStagePoint(e);
+          const k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002));
+          const scale = Math.min(MAX_ZOOM, Math.max(1, this.vScale * k));
+          if (scale === 1) { this.vScale = 1; this.vPx = 0; this.vPy = 0; return; }
+          const p = this.vZoomAt(pt, scale);
+          this.vScale = scale; this.vPx = p.vPx; this.vPy = p.vPy;
         },
 
         isPlayable(f) {
